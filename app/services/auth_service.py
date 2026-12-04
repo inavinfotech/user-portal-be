@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.models.user import User
 from app.models.session import Session as UserSession
 from app.core import security
+from app.core.config import settings
 from app.schemas.user import UserCreate
 
 class AuthService:
@@ -28,7 +29,7 @@ class AuthService:
     def create_session(self, db: Session, user_id: uuid.UUID, ip_address: Optional[str] = None, user_agent: Optional[str] = None) -> UserSession:
         session_id = uuid.uuid4()
         token_jti = str(uuid.uuid4())
-        expires_at = datetime.utcnow() + timedelta(minutes=30) # Match JWT expiry
+        expires_at = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
         
         db_session = UserSession(
             id=session_id,

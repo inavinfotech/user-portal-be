@@ -13,8 +13,12 @@ class UserCreate(UserBase):
     password: str
     roles: Optional[List[str]] = None
 
-class UserUpdate(UserBase):
+class UserUpdate(BaseModel):
+    email: Optional[EmailStr] = None
+    full_name: Optional[str] = None
+    is_active: Optional[bool] = None
     password: Optional[str] = None
+    roles: Optional[List[str]] = None
 
 # Role schemas
 class RoleBase(BaseModel):

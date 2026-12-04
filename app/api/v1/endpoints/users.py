@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from uuid import UUID
 from app.db.session import get_db
 from app.schemas.user import User as UserSchema, UserCreate, UserUpdate
@@ -18,17 +18,30 @@ def create_user(user_in: UserCreate, db: Session = Depends(get_db), current_admi
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/", response_model=List[UserSchema])
-def read_users(skip: int = 0, limit: int = 100, db: Session = Depends(get_db), current_admin = Depends(deps.RoleChecker(["admin"]))):
-
-    return user_service.get_users(db, skip=skip, limit=limit)
+def read_users(
+    response: Response,
+    skip: int = 0,
+    limit: int = 50,
+    search: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_admin = Depends(deps.RoleChecker(["admin"])),
+):
+    response.headers["X-Total-Count"] = str(user_service.count_users(db, search=search))
+    return user_service.get_users(db, skip=skip, limit=limit, search=search)
 
 @router.get("/me", response_model=UserSchema)
 def read_user_me(current_user = Depends(deps.get_current_user)):
     return current_user
 
 @router.get("/{user_id}", response_model=UserSchema)
-
-def read_user(user_id: UUID, db: Session = Depends(get_db)):
+def read_user(
+    user_id: UUID,
+    db: Session = Depends(get_db),
+    current_user = Depends(deps.get_current_user),
+):
+    is_admin = any(r.name == "admin" for r in current_user.roles)
+    if not is_admin and current_user.id != user_id:
+        raise HTTPException(status_code=403, detail="Not authorized to view this user")
     db_user = user_service.get_user_by_id(db, user_id)
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")

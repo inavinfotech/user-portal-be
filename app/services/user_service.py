@@ -1,16 +1,25 @@
-from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, selectinload
 from app.models.user import User
+from app.models.auth import Role
 from app.schemas.user import UserCreate, UserUpdate
 from typing import Optional, List
 from uuid import UUID
 from app.core.security import get_password_hash, verify_password
 
 class UserService:
+    def _base_query(self, db: Session):
+        return db.query(User).options(
+            selectinload(User.roles).selectinload(Role.permissions),
+            selectinload(User.addresses),
+            selectinload(User.created_by_app),
+        )
+
     def get_user_by_id(self, db: Session, user_id: UUID) -> Optional[User]:
-        return db.query(User).filter(User.id == user_id, User.is_deleted == False).first()
+        return self._base_query(db).filter(User.id == user_id, User.is_deleted == False).first()
 
     def get_user_by_email(self, db: Session, email: str, include_deleted: bool = False) -> Optional[User]:
-        query = db.query(User).filter(User.email == email)
+        query = self._base_query(db).filter(User.email == email)
         if not include_deleted:
             query = query.filter(User.is_deleted == False)
         return query.first()
@@ -75,19 +84,36 @@ class UserService:
                 raise ValueError(f"User with email {update_data['email']} already exists")
         
         if "password" in update_data:
-            update_data["hashed_password"] = get_password_hash(update_data.pop("password"))
-            update_data.pop("password")
-            
+            raw_pwd = update_data.pop("password")
+            if raw_pwd:
+                update_data["hashed_password"] = get_password_hash(raw_pwd)
+
+        role_names = update_data.pop("roles", None)
+        if role_names is not None:
+            roles_objs = db.query(Role).filter(Role.name.in_(role_names)).all()
+            db_user.roles = roles_objs
+
         for field, value in update_data.items():
             setattr(db_user, field, value)
             
         db.add(db_user)
         db.commit()
         db.refresh(db_user)
-        return db_user
+        return self.get_user_by_id(db, db_user.id)
 
-    def get_users(self, db: Session, skip: int = 0, limit: int = 100) -> List[User]:
-        return db.query(User).filter(User.is_deleted == False).offset(skip).limit(limit).all()
+    def get_users(self, db: Session, skip: int = 0, limit: int = 100, search: Optional[str] = None) -> List[User]:
+        query = self._base_query(db).filter(User.is_deleted == False)
+        if search:
+            term = f"%{search.strip()}%"
+            query = query.filter(or_(User.email.ilike(term), User.full_name.ilike(term)))
+        return query.order_by(User.created_at.desc()).offset(skip).limit(limit).all()
+
+    def count_users(self, db: Session, search: Optional[str] = None) -> int:
+        query = db.query(User).filter(User.is_deleted == False)
+        if search:
+            term = f"%{search.strip()}%"
+            query = query.filter(or_(User.email.ilike(term), User.full_name.ilike(term)))
+        return query.count()
 
     def delete_user(self, db: Session, user_id: UUID) -> bool:
         db_user = self.get_user_by_id(db, user_id)

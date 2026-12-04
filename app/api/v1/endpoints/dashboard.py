@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List
 from app.db.session import get_db
-from app.schemas.dashboard import DashboardSummary, ActivityItem
+from app.schemas.dashboard import DashboardSummary, ActivityItem, SignupTrendPoint
 from app.models.user import User
 from app.models.auth import Role
 from app.models.application import Application
@@ -15,16 +16,31 @@ router = APIRouter()
 @router.get("/summary", response_model=DashboardSummary)
 def get_dashboard_summary(db: Session = Depends(get_db), current_user = Depends(deps.RoleChecker(["admin"]))):
 
-    total_users = db.query(User).count()
+    total_users = db.query(User).filter(User.is_deleted == False).count()
     total_roles = db.query(Role).count()
-    total_applications = db.query(Application).count()
+    total_applications = db.query(Application).filter(Application.is_deleted == False).count()
     active_sessions = db.query(UserSession).filter(
         UserSession.is_deleted == False,
         UserSession.expires_at > datetime.utcnow()
     ).count()
 
-    # Get recent activity (e.g., last 5 applications registered)
-    recent_apps = db.query(Application).order_by(Application.created_at.desc()).limit(5).all()
+    since = datetime.utcnow() - timedelta(days=7)
+    trend_rows = (
+        db.query(func.date(User.created_at).label("day"), func.count(User.id))
+        .filter(User.is_deleted == False, User.created_at >= since)
+        .group_by(func.date(User.created_at))
+        .order_by(func.date(User.created_at))
+        .all()
+    )
+    signup_trends = [SignupTrendPoint(date=str(day), count=cnt) for day, cnt in trend_rows]
+
+    recent_apps = (
+        db.query(Application)
+        .filter(Application.is_deleted == False)
+        .order_by(Application.created_at.desc())
+        .limit(5)
+        .all()
+    )
     recent_activity = []
     for app in recent_apps:
         recent_activity.append(ActivityItem(
@@ -33,10 +49,15 @@ def get_dashboard_summary(db: Session = Depends(get_db), current_user = Depends(
             description=f"New application registered: {app.name}",
             timestamp=app.created_at
         ))
-    
-    # If no apps, maybe add some recent users
+
     if not recent_activity:
-        recent_users = db.query(User).order_by(User.created_at.desc()).limit(5).all()
+        recent_users = (
+            db.query(User)
+            .filter(User.is_deleted == False)
+            .order_by(User.created_at.desc())
+            .limit(5)
+            .all()
+        )
         for user in recent_users:
             recent_activity.append(ActivityItem(
                 id=str(user.id),
@@ -50,5 +71,6 @@ def get_dashboard_summary(db: Session = Depends(get_db), current_user = Depends(
         total_roles=total_roles,
         total_applications=total_applications,
         active_sessions=active_sessions,
-        recent_activity=recent_activity
+        recent_activity=recent_activity,
+        signup_trends=signup_trends,
     )

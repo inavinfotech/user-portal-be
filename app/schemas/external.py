@@ -19,9 +19,11 @@ class ExternalUserResponse(BaseModel):
 
 class TokenValidationResponse(BaseModel):
     is_valid: bool
+    valid: Optional[bool] = None
     user_id: Optional[UUID] = None
     session_id: Optional[str] = None
     expires_at: Optional[float] = None
+    user: Optional[dict] = None
 
 class PermissionResponse(BaseModel):
     user_id: UUID

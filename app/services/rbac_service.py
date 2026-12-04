@@ -1,4 +1,4 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from app.models.auth import Role, Permission, user_roles, role_permissions
 from app.models.user import User
 from app.schemas.auth import RoleCreate, PermissionCreate
@@ -57,7 +57,17 @@ class RBACService:
         return role
 
     def get_roles(self, db: Session) -> List[Role]:
-        return db.query(Role).all()
+        return db.query(Role).options(selectinload(Role.permissions)).all()
+
+    def delete_role(self, db: Session, role_id: UUID) -> bool:
+        role = db.query(Role).filter(Role.id == role_id).first()
+        if not role:
+            return False
+        if role.name == "admin":
+            raise ValueError("Cannot delete built-in admin role")
+        db.delete(role)
+        db.commit()
+        return True
 
     def get_permissions(self, db: Session) -> List[Permission]:
         return db.query(Permission).all()

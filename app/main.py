@@ -1,9 +1,20 @@
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 from app.core.config import settings
-from app.api.v1.endpoints import users, auth, rbac, applications, external, sessions, dashboard, addresses
+from app.api.v1.endpoints import (
+    users,
+    auth,
+    rbac,
+    applications,
+    external,
+    sessions,
+    dashboard,
+    addresses,
+    settings as settings_router,
+)
 from app.db.session import engine, Base
 from app.models import user, auth as auth_models, session, application  # Import all models
+from app.shared.middleware import apply_standard_middleware, create_health_router
 
 from contextlib import asynccontextmanager
 
@@ -11,11 +22,6 @@ from contextlib import asynccontextmanager
 async def lifespan(app: FastAPI):
     # 1. Create database tables
     Base.metadata.create_all(bind=engine)
-    
-    # 2. Seed database (equivalent to seed_db.py logic)
-    # from app.db.seeding import seed_db
-    # seed_db()
-    
     yield
 
 app = FastAPI(
@@ -24,20 +30,16 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Set up CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+apply_standard_middleware(app, cors_origins=settings.ALLOWED_ORIGINS, rate_limit_rpm=400)
 
 
-# Health check endpoint
-@app.get("/health", tags=["health"])
-def health_check():
-    return {"status": "healthy", "service": settings.PROJECT_NAME}
+def _db_ready() -> bool:
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    return True
+
+
+app.include_router(create_health_router("portal-user", _db_ready))
 
 # API Routes
 app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["auth"])
@@ -48,6 +50,7 @@ app.include_router(sessions.router, prefix=f"{settings.API_V1_STR}/sessions", ta
 app.include_router(dashboard.router, prefix=f"{settings.API_V1_STR}/dashboard", tags=["dashboard"])
 app.include_router(users.router, prefix=f"{settings.API_V1_STR}/users", tags=["users"])
 app.include_router(addresses.router, prefix=f"{settings.API_V1_STR}/addresses", tags=["addresses"])
+app.include_router(settings_router.router, prefix=f"{settings.API_V1_STR}/settings", tags=["settings"])
 
 if __name__ == "__main__":
     import uvicorn

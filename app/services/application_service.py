@@ -9,6 +9,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from app.core.security import get_password_hash, verify_password
+from app.shared.security import verify_api_secret_cached
 
 def generate_secure_api_secret(length: int = 40) -> str:
     alphabet = string.ascii_letters + string.digits + "-_"
@@ -76,7 +77,7 @@ class ApplicationService:
 
     def verify_api_secret(self, db: Session, client_id: str, api_secret: str) -> Optional[Application]:
         app = self.get_application_by_key(db, client_id)
-        if app and verify_password(api_secret, app.api_secret_hash):
+        if app and verify_api_secret_cached(api_secret, app.api_secret_hash):
             return app
         return None
 

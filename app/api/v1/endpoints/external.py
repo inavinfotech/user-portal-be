@@ -1,5 +1,5 @@
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status, Security
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Security
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.db.session import get_db
@@ -18,7 +18,7 @@ router = APIRouter()
     dependencies=[Depends(deps.verify_api_key)],
     summary="External Application Login",
     description="Allows a registered application to authenticate users via email and password.")
-def external_login(db: Session = Depends(get_db), form_data: OAuth2PasswordRequestForm = Depends()):
+def external_login(request: Request, db: Session = Depends(get_db), form_data: OAuth2PasswordRequestForm = Depends()):
     """
     Standard OAuth2 password flow for external applications.
     Returns an access token scoped for the authenticated user.
@@ -26,12 +26,24 @@ def external_login(db: Session = Depends(get_db), form_data: OAuth2PasswordReque
     user = auth_service.authenticate(db, email=form_data.username, password=form_data.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    
-    session = auth_service.create_session(db, user_id=user.id)
+
+    ip_address = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+    session = auth_service.create_session(db, user_id=user.id, ip_address=ip_address, user_agent=user_agent)
+    roles = [role.name for role in user.roles]
     access_token = security.create_access_token(
-        data={"sub": str(user.id), "jti": session.token_jti, "roles": [role.name for role in user.roles]}
+        data={"sub": str(user.id), "jti": session.token_jti, "roles": roles}
     )
-    return {"access_token": access_token, "token_type": "bearer"}
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "full_name": user.full_name,
+            "roles": roles,
+        },
+    }
 
 @router.get("/validate-token", 
     response_model=TokenValidationResponse, 
@@ -44,12 +56,27 @@ def validate_token(payload: dict = Depends(deps.get_token_payload), db: Session 
     """
     token_jti = payload.get("jti")
     is_active = auth_service.is_session_active(db, token_jti)
-    
+    user_obj = None
+    if is_active and payload.get("sub"):
+        try:
+            u = user_service.get_user_by_id(db, uuid.UUID(payload["sub"]))
+            if u:
+                user_obj = {
+                    "id": str(u.id),
+                    "email": u.email,
+                    "full_name": u.full_name,
+                    "roles": [r.name for r in u.roles],
+                }
+        except Exception:
+            user_obj = None
+
     return {
         "is_valid": is_active,
+        "valid": is_active,
         "user_id": payload.get("sub"),
         "session_id": token_jti,
-        "expires_at": payload.get("exp")
+        "expires_at": payload.get("exp"),
+        "user": user_obj,
     }
 
 @router.get("/get-user", 
