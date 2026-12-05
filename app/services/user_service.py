@@ -1,4 +1,4 @@
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, selectinload
 from app.models.user import User
 from app.models.auth import Role
@@ -101,18 +101,88 @@ class UserService:
         db.refresh(db_user)
         return self.get_user_by_id(db, db_user.id)
 
-    def get_users(self, db: Session, skip: int = 0, limit: int = 100, search: Optional[str] = None) -> List[User]:
-        query = self._base_query(db).filter(User.is_deleted == False)
-        if search:
+    def _apply_filters(
+        self,
+        query,
+        search: Optional[str] = None,
+        role: Optional[str] = None,
+        creation_source: Optional[str] = None,
+        is_active: Optional[bool] = None,
+    ):
+        if search and search.strip():
             term = f"%{search.strip()}%"
             query = query.filter(or_(User.email.ilike(term), User.full_name.ilike(term)))
+
+        if role and role.strip():
+            role_val = role.strip().lower()
+            if role_val == "none":
+                query = query.filter(~User.roles.any())
+            else:
+                query = query.filter(User.roles.any(Role.name == role.strip()))
+
+        if creation_source and creation_source.strip():
+            source_val = creation_source.strip().upper()
+            if source_val == "EXTERNAL_API":
+                query = query.filter(
+                    or_(
+                        User.creation_source == "EXTERNAL_API",
+                        User.created_by_app_id.isnot(None),
+                    )
+                )
+            elif source_val == "PORTAL_ADMIN":
+                query = query.filter(
+                    and_(
+                        or_(
+                            User.creation_source == "PORTAL_ADMIN",
+                            User.creation_source.is_(None),
+                        ),
+                        User.created_by_app_id.is_(None),
+                    )
+                )
+            else:
+                query = query.filter(User.creation_source == source_val)
+
+        if is_active is not None:
+            query = query.filter(User.is_active == is_active)
+
+        return query
+
+    def get_users(
+        self,
+        db: Session,
+        skip: int = 0,
+        limit: int = 100,
+        search: Optional[str] = None,
+        role: Optional[str] = None,
+        creation_source: Optional[str] = None,
+        is_active: Optional[bool] = None,
+    ) -> List[User]:
+        query = self._base_query(db).filter(User.is_deleted == False)
+        query = self._apply_filters(
+            query,
+            search=search,
+            role=role,
+            creation_source=creation_source,
+            is_active=is_active,
+        )
         return query.order_by(User.created_at.desc()).offset(skip).limit(limit).all()
 
-    def count_users(self, db: Session, search: Optional[str] = None) -> int:
+    def count_users(
+        self,
+        db: Session,
+        search: Optional[str] = None,
+        role: Optional[str] = None,
+        creation_source: Optional[str] = None,
+        is_active: Optional[bool] = None,
+    ) -> int:
         query = db.query(User).filter(User.is_deleted == False)
-        if search:
-            term = f"%{search.strip()}%"
-            query = query.filter(or_(User.email.ilike(term), User.full_name.ilike(term)))
+        query = self._apply_filters(
+            query,
+            search=search,
+            role=role,
+            creation_source=creation_source,
+            is_active=is_active,
+        )
         return query.count()
 
     def delete_user(self, db: Session, user_id: UUID) -> bool:

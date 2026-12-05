@@ -23,11 +23,29 @@ def read_users(
     skip: int = 0,
     limit: int = 50,
     search: Optional[str] = None,
+    role: Optional[str] = None,
+    creation_source: Optional[str] = None,
+    is_active: Optional[bool] = None,
     db: Session = Depends(get_db),
     current_admin = Depends(deps.RoleChecker(["admin"])),
 ):
-    response.headers["X-Total-Count"] = str(user_service.count_users(db, search=search))
-    return user_service.get_users(db, skip=skip, limit=limit, search=search)
+    total = user_service.count_users(
+        db,
+        search=search,
+        role=role,
+        creation_source=creation_source,
+        is_active=is_active,
+    )
+    response.headers["X-Total-Count"] = str(total)
+    return user_service.get_users(
+        db,
+        skip=skip,
+        limit=limit,
+        search=search,
+        role=role,
+        creation_source=creation_source,
+        is_active=is_active,
+    )
 
 @router.get("/me", response_model=UserSchema)
 def read_user_me(current_user = Depends(deps.get_current_user)):
